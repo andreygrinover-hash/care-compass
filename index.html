@@ -2453,6 +2453,19 @@ function renderReport(host){
     '</section>';
 }
 
+function printWithFilename(){
+  const p = currentPatient();
+  const d = new Date();
+  const dd = String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + d.getFullYear();
+  const oldTitle = document.title;
+  document.title = 'Отчёт ' + p.name + ' · ' + dd;
+  let restored = false;
+  const restore = () => { if (!restored){ restored = true; document.title = oldTitle; } };
+  window.addEventListener('afterprint', restore, { once: true });
+  window.print();
+  setTimeout(restore, 30000);
+}
+
 function copyReport(){
   const text = buildReport(state.ui.reportPeriod || 7);
   const done = () => showToast('Отчёт скопирован', 'ok');
@@ -3035,7 +3048,7 @@ function openHelp(){
   );
 }
 
-const APP_VERSION = 'v36 · 26.11.2026';
+const APP_VERSION = 'v37 · 02.12.2026';
 
 const FEEDBACK_EMAIL = 'grinover@yandex.ru';
 function feedbackUrl(){
@@ -3424,7 +3437,7 @@ case 'configEventButtons':
       break;
 
     case 'printReport':
-      window.print();
+      printWithFilename();
       break;
 
     case 'exportCsvOne':
