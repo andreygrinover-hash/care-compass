@@ -655,6 +655,15 @@ function markExport(){
   try { localStorage.setItem('cc_lastExport', String(Date.now())); } catch (e){}
 }
 
+function backupBaseName(){
+  try {
+    const ids = Object.keys(state.patients || {});
+    if (ids.length === 1) return 'kompas-backup-' + sanitizeFile(currentPatient().name) + '-' + todayKey();
+    return 'kompas-backup-vse-' + todayKey();
+  } catch(e){
+    return 'kompas-backup-' + todayKey();
+  }
+}
 function backupReminderHtml(){
   if (state.ui.activeTab === 'data') return '';
   const hasData = Object.values(state.patients).some(p =>
@@ -2513,7 +2522,7 @@ function snapshotsHtml(){
 async function shareBackup(){
   let err;
   const json = JSON.stringify(state, null, 2);
-  const name = 'kompas-backup-' + todayKey() + '.json';
+  const name = backupBaseName() + '.json';
   const steps = [];
   const updateStatus = () => {
     state.ui.lastShareMsg = steps.join(' · ');
@@ -2545,7 +2554,7 @@ async function shareBackup(){
     return;
   }
 
-  const mkFile = (mime, ext) => new File([json], 'kompas-backup-' + todayKey() + ext, { type: mime });
+  const mkFile = (mime, ext) => new File([json], backupBaseName() + ext, { type: mime });
   let file = null, txtFile = null;
   try {
     file = mkFile('application/json', '.json');
@@ -3048,7 +3057,7 @@ function openHelp(){
   );
 }
 
-const APP_VERSION = 'v37 · 02.12.2026';
+const APP_VERSION = 'v39 · 02.12.2026';
 
 const FEEDBACK_EMAIL = 'grinover@yandex.ru';
 function feedbackUrl(){
@@ -3499,7 +3508,7 @@ case 'configEventButtons':
       break;
 
     case 'exportJson':
-      download('kompas-backup-' + todayKey() + '.json',
+      download(backupBaseName() + '.json',
         JSON.stringify(state, null, 2), 'application/json');
       markExport();
       showToast('Резервная копия сохранена', 'ok');
@@ -3535,7 +3544,7 @@ async function clearAllData(){
     { okText: 'Да, скачать', cancelText: 'Нет, удалить' }
   );
   if (backup){
-    download('kompas-backup-' + todayKey() + '.json',
+    download(backupBaseName() + '.json',
       JSON.stringify(state, null, 2), 'application/json');
   }
 
