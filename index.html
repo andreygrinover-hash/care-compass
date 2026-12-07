@@ -190,6 +190,7 @@
     color:#fff;border-radius:8px;padding:3px 12px;font:inherit;cursor:pointer
   }
   .app-footer{ text-align:center;color:var(--muted);font-size:.78rem;padding:6px 16px 24px }
+  .footer-install{ background:none;border:none;color:inherit;text-decoration:underline;padding:0;font:inherit;cursor:pointer }
   pre.report{
     white-space:pre-wrap;word-wrap:break-word;font-family:ui-monospace,Menlo,Consolas,monospace;
     font-size:.82rem;line-height:1.55;background:var(--bg);border:1px solid var(--border);
@@ -290,7 +291,7 @@
 
 <main id="view" class="view"></main>
 
-<footer class="app-footer no-print">🔒 Все данные хранятся только в вашем браузере и никуда не отправляются.<span id="appVer"></span><span id="errNote" style="color:#b3261e"></span></footer>
+<footer class="app-footer no-print">🔒 Все данные хранятся только в вашем браузере и никуда не отправляются.<span id="appVer"></span><span id="errNote" style="color:#b3261e"></span><span id="installFootWrap" hidden> · <button class="footer-install" data-action="installApp">📲 Установить</button></span></footer>
 
 <div id="modalRoot" class="modal-root"></div>
 <input type="file" id="fileJson" accept=".json,application/json" hidden>
@@ -3047,6 +3048,9 @@ function openHelp(){
       'Кнопка 📋 в шапке (справа от A+) позволяет скрыть ненужные разделы.\n\n' +
       '🌙 ТЕМА и A− / A+\n' +
       'Переключение светлой/тёмной темы и размера шрифта в шапке.\n\n' +
+      '📲 УСТАНОВКА\n' +
+      'Приложение можно добавить на главный экран телефона — откроется как обычная программа, без адресной строки. Кнопка ниже работает в браузерах на Android (Яндекс Браузер, Chrome). На iPhone кнопки может не быть — используйте меню Safari: «Поделиться» → «На экран “Домой”». Если приложение уже установлено, кнопка скрыта.\n\n' +
+      '<button class=\"btn\" id=\"btnInstallHelp\" data-action=\"installApp\" hidden>📲 Установить приложение</button>\n\n' +
       '✉️ ОБРАТНАЯ СВЯЗЬ\n' +
       'Что-то неудобно, чего-то не хватает или, наоборот, что-то лишнее? Напишите автору — предложение, замечание или просто впечатление. В тему письма автоматически подставится версия приложения.\n\n' +
       '<a class="btn primary" style="display:inline-block;margin:2px 0 6px" href="' + feedbackUrl() + '">💬 Написать автору</a>\n\n' +
@@ -3057,7 +3061,7 @@ function openHelp(){
   );
 }
 
-const APP_VERSION = 'v39 · 02.12.2026';
+const APP_VERSION = 'v40 · 07.12.2026';
 
 const FEEDBACK_EMAIL = 'grinover@yandex.ru';
 function feedbackUrl(){
@@ -3449,6 +3453,10 @@ case 'configEventButtons':
       printWithFilename();
       break;
 
+    case 'installApp':
+      runInstall();
+      break;
+
     case 'exportCsvOne':
       download('kompas-' + sanitizeFile(currentPatient().name) + '-' + todayKey() + '.csv',
         buildCsv([state.currentPatientId]), 'text/csv');
@@ -3564,6 +3572,48 @@ render();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')){
   navigator.serviceWorker.register('sw.js').catch(function(){});
 }
+
+/* ===== УСТАНОВКА НА ГЛАВНЫЙ ЭКРАН ===== */
+let deferredInstallPrompt = null;
+function isStandalone(){
+  try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; }
+  catch (e){ return false; }
+}
+function updateInstallUI(){
+  const show = !!deferredInstallPrompt && !isStandalone();
+  ['btnInstallHelp', 'installFootWrap'].forEach(function(id){
+    const el = document.getElementById(id);
+    if (el) el.hidden = !show;
+  });
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  updateInstallUI();
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  updateInstallUI();
+  showToast('Приложение установлено на главный экран', 'ok');
+});
+async function runInstall(){
+  if (!deferredInstallPrompt){
+    showToast('Установка через меню браузера: «Добавить на главный экран»');
+    return;
+  }
+  try {
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    if (choice && choice.outcome === 'accepted') showToast('Устанавливаю на главный экран…', 'ok');
+    updateInstallUI();
+  } catch (err){
+    updateInstallUI();
+    reportGlobalError('Установка не началась: ' + ((err && err.name) || 'Error'));
+  }
+}
+updateInstallUI();
 
 // ===== СТРАХОВОЧНАЯ СЕТЬ: любая ошибка становится видимой =====
 function reportGlobalError(msg){
