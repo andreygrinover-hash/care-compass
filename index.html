@@ -254,6 +254,16 @@
   }
   .walk-status{margin-top:10px;font-size:.92rem;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
   .take-edit:hover{opacity:1}
+/* ---- Боль ---- */
+.pain-scale{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 10px}
+.pain-btn{min-width:40px;padding:10px 4px;border:1px solid var(--border);border-radius:9px;background:transparent;color:inherit;font-size:.92rem;font-family:inherit;cursor:pointer}
+.pain-btn.sel{background:var(--primary);color:var(--primary-fg);border-color:var(--primary);font-weight:600}
+/* ---- Памятки ---- */
+.note-card summary{font-weight:600;font-size:.95rem;cursor:pointer}
+.note-card[open] summary{margin-bottom:8px}
+.note-card summary::marker{color:var(--primary)}
+.note-card .note-body ul{margin:4px 0;padding-left:20px}
+.note-card .note-body li{margin:6px 0;font-size:.88rem;line-height:1.45}
 </style>
 </head>
 <body>
@@ -310,9 +320,12 @@ const TABS = [
   { id:'events',   label:'События',    icon:'📋' },
   { id:'pressure', label:'Давление',   icon:'❤️' },
   { id:'sugar',    label:'Сахар',      icon:'🩸' },
+  { id:'pain',     label:'Боль',       icon:'❗' },
   { id:'meds',     label:'Лекарства',  icon:'💊' },
+  { id:'fluid',    label:'Жидкость',   icon:'💧' },
   { id:'stats',    label:'Статистика', icon:'📊' },
   { id:'report',   label:'Отчёт',      icon:'📄' },
+  { id:'notes',    label:'Памятки',    icon:'📖' },
   { id:'data',     label:'Данные',     icon:'💾' }
 ];
 
@@ -494,10 +507,13 @@ function newPatient(name){
     events: [],
     pressure: [],
     sugar: [],
+    pain: [],
+    drunk: [],
+    voided: [],
     meds: [],
     medLog: {},
     medChanges: [],
-    settings: { hiddenTabs: [], hiddenEventButtons: [] }
+    settings: { hiddenTabs: [], hiddenEventButtons: [], padCleanG: null }
   };
 }
 
@@ -532,6 +548,8 @@ function normalizeState(s){
   s.ui.reportPeriod = PER.includes(Number(s.ui.reportPeriod)) ? Number(s.ui.reportPeriod) : 7;
   s.ui.pressurePeriod = PER.includes(Number(s.ui.pressurePeriod)) ? Number(s.ui.pressurePeriod) : 7;
   s.ui.sugarPeriod = PER.includes(Number(s.ui.sugarPeriod)) ? Number(s.ui.sugarPeriod) : 7;
+  s.ui.painPeriod = PER.includes(Number(s.ui.painPeriod)) ? Number(s.ui.painPeriod) : 7;
+  s.ui.fluidPeriod = PER.includes(Number(s.ui.fluidPeriod)) ? Number(s.ui.fluidPeriod) : 7;
   s.ui.reportCustom = !!s.ui.reportCustom;
   s.ui.reportFrom = (typeof s.ui.reportFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.ui.reportFrom)) ? s.ui.reportFrom : '';
   s.ui.reportTo = (typeof s.ui.reportTo === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.ui.reportTo)) ? s.ui.reportTo : '';
@@ -544,6 +562,26 @@ function normalizeState(s){
     p.events = Array.isArray(p.events) ? p.events : [];
     p.pressure = Array.isArray(p.pressure) ? p.pressure : [];
     p.sugar = Array.isArray(p.sugar) ? p.sugar : [];
+    p.pain = Array.isArray(p.pain) ? p.pain.filter(x => x && typeof x === 'object').map(x => ({
+      id: x.id || uid(),
+      ts: (typeof x.ts === 'number' && isFinite(x.ts)) ? x.ts : Date.now(),
+      score: (typeof x.score === 'number' && isFinite(x.score)) ? x.score : 0,
+      given: (typeof x.given === 'string') ? x.given : ''
+    })).filter(x => x.score >= 0 && x.score <= 10) : [];
+    p.drunk = Array.isArray(p.drunk) ? p.drunk.filter(x => x && typeof x === 'object' && typeof x.amount === 'number' && isFinite(x.amount) && x.amount > 0).map(x => ({
+      id: x.id || uid(),
+      ts: (typeof x.ts === 'number' && isFinite(x.ts)) ? x.ts : Date.now(),
+      amount: Math.round(x.amount),
+      kind: (typeof x.kind === 'string') ? x.kind : 'other'
+    })) : [];
+    p.voided = Array.isArray(p.voided) ? p.voided.filter(x => x && typeof x === 'object' && typeof x.amount === 'number' && isFinite(x.amount) && x.amount > 0).map(x => ({
+      id: x.id || uid(),
+      ts: (typeof x.ts === 'number' && isFinite(x.ts)) ? x.ts : Date.now(),
+      amount: Math.round(x.amount),
+      via: (x.via === 'pad') ? 'pad' : 'vessel',
+      padUsed: (typeof x.padUsed === 'number' && isFinite(x.padUsed)) ? x.padUsed : null,
+      padClean: (typeof x.padClean === 'number' && isFinite(x.padClean)) ? x.padClean : null
+    })) : [];
     p.meds = Array.isArray(p.meds) ? p.meds : [];
     p.meds = p.meds.map(m => {
       if (!Array.isArray(m.slots) || !m.slots.length){
@@ -572,6 +610,7 @@ function normalizeState(s){
     p.settings = p.settings || {};
     p.settings.hiddenTabs = Array.isArray(p.settings.hiddenTabs) ? p.settings.hiddenTabs : [];
     p.settings.hiddenEventButtons = Array.isArray(p.settings.hiddenEventButtons) ? p.settings.hiddenEventButtons : [];
+    p.settings.padCleanG = (typeof p.settings.padCleanG === 'number' && isFinite(p.settings.padCleanG) && p.settings.padCleanG >= 0) ? p.settings.padCleanG : null;
     s.patients[id] = p;
   }
 
@@ -828,6 +867,9 @@ function renderView(){
     case 'events':   renderEvents(host); break;
     case 'pressure': renderPressure(host); break;
     case 'sugar':    renderSugar(host); break;
+    case 'pain':     renderPain(host); break;
+    case 'fluid':    renderFluid(host); break;
+    case 'notes':    renderNotes(host); break;
     case 'meds':     renderMeds(host); break;
     case 'stats':    renderStats(host); break;
     case 'report':   renderReport(host); break;
@@ -1345,6 +1387,460 @@ function submitSugar(){
   }
 }
 
+/* ============================ TAB: PAIN ============================ */
+
+function painClass(score){
+  if (score >= 10) return 'crit';
+  if (score >= 7) return 'high';
+  if (score >= 4) return 'warn';
+  return 'ok';
+}
+
+function painLabel(score){
+  if (score === 0) return 'Нет боли';
+  if (score <= 3) return 'Лёгкая';
+  if (score <= 6) return 'Умеренная';
+  if (score <= 9) return 'Сильная';
+  return 'Невыносимая';
+}
+
+function painMark(score){
+  const cls = painClass(score);
+  const ico = { ok:'🟢', warn:'🟡', high:'🟠', crit:'🔴' }[cls] || '🟢';
+  return ico + ' ' + painLabel(score).toLowerCase();
+}
+
+function updatePainGrad(){
+  const inp = document.getElementById('painScore');
+  const grad = document.getElementById('painGrad');
+  if (!inp || !grad) return;
+  const v = parseFloat(String(inp.value).replace(',', '.'));
+  if (isNaN(v) || v < 0 || v > 10){
+    grad.textContent = 'Коснитесь числа или впишите оценку';
+    grad.className = 'badge';
+    Array.prototype.forEach.call(document.querySelectorAll('.pain-btn.sel'), b => b.classList.remove('sel'));
+    return;
+  }
+  grad.textContent = painLabel(v) + ' · ' + (v === Math.floor(v) ? String(v) : fmtNum(v)) + '/10';
+  grad.className = 'badge ' + painClass(v);
+  Array.prototype.forEach.call(document.querySelectorAll('.pain-btn'), b => {
+    b.classList.toggle('sel', Number(b.dataset.v) === v);
+  });
+}
+
+function painPick(el){
+  const inp = document.getElementById('painScore');
+  if (!inp) return;
+  inp.value = el.dataset.v;
+  updatePainGrad();
+  try { inp.focus(); } catch (err){}
+}
+
+function submitPain(){
+  const p = currentPatient();
+  const el = document.getElementById('painScore');
+  const given = document.getElementById('painGiven');
+  const v = parseFloat(String(el.value).replace(',', '.'));
+  if (isNaN(v) || v < 0 || v > 10){
+    showToast('Оцените боль от 0 до 10 — коснитесь числа на шкале', 'error');
+    return;
+  }
+  p.pain.push({ id: uid(), ts: Date.now(), score: Math.round(v * 10) / 10, given: given ? given.value.trim() : '' });
+  save();
+  renderView();
+  showToast('Запись о боли сохранена', 'ok');
+}
+
+function renderPainList(list, expanded){
+  if (!list.length) return '<div class="empty">Нет записей о боли за период</div>';
+  const rows = (expanded ? list : list.slice(0, 3)).map(r => {
+    const cls = painClass(Number(r.score));
+    return '<div class="row">' +
+      '<span class="row-icon">❗</span>' +
+      '<div class="row-main">' +
+        '<div class="row-title"><span class="row-val">' + fmtNum(r.score) + '/10</span> <span class="badge ' + cls + '">' + painLabel(Number(r.score)) + '</span></div>' +
+        '<div class="row-sub">' + fmtDateTime(r.ts) + (r.given ? ' · снято: ' + escapeHtml(r.given) : '') + '</div>' +
+      '</div>' +
+      '<button class="icon-btn del" data-action="delPain" data-id="' + r.id + '" title="Удалить" aria-label="Удалить">✕</button>' +
+    '</div>';
+  }).join('');
+  if (list.length > 3){
+    return rows + '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="togglePainList">' + (expanded ? 'Свернуть список' : 'Показать все за период (' + list.length + ')') + '</button></div>';
+  }
+  return rows;
+}
+
+function renderPain(host){
+  const p = currentPatient();
+  const days = state.ui.painPeriod || 7;
+  const from = periodStart(days);
+  const list = p.pain.filter(x => x.ts >= from).sort((a, b) => b.ts - a.ts);
+
+  const byDayPain = new Map();
+  p.pain.filter(x => x.ts >= from).forEach(r => {
+    const k = todayKey(new Date(r.ts));
+    if (!byDayPain.has(k)) byDayPain.set(k, []);
+    byDayPain.get(k).push(Number(r.score));
+  });
+  const painPts = [];
+  byDayPain.forEach((v, k) => painPts.push({ t: new Date(k + 'T12:00:00').getTime(), v: Math.max.apply(null, v) }));
+
+  const scaleBtns = [];
+  for (let i = 0; i <= 10; i++){
+    scaleBtns.push('<button type="button" class="pain-btn" data-action="painPick" data-v="' + i + '">' + i + '</button>');
+  }
+
+  host.innerHTML =
+    '<section class="card">' +
+      '<div class="card-head"><h2>Оценка боли</h2></div>' +
+      '<p class="muted" style="margin:0 0 10px">Шкала 0–10: 0 — нет боли, 10 — самая сильная. Оценку даёт сам пациент, если он может говорить. Если человек не может сказать о боли — смотрите вкладку «Памятки».</p>' +
+      '<div class="field"><span>Оценка (0–10)</span><input id="painScore" type="number" inputmode="numeric" min="0" max="10" step="0.5" placeholder="0–10"></div>' +
+      '<div class="pain-scale">' + scaleBtns.join('') + '</div>' +
+      '<p style="margin:6px 0 10px"><span class="badge" id="painGrad">Коснитесь числа или впишите оценку</span></p>' +
+      '<div class="field"><span>Что дал(а) от боли (лекарство, доза) — необязательно</span><input id="painGiven" type="text" placeholder="например: Парацетамол 500 мг"></div>' +
+      '<div class="btn-row"><button class="btn primary" data-action="addPain">Сохранить</button></div>' +
+    '</section>' +
+
+    '<section class="card">' +
+      '<div class="card-head"><h2>Боль по дням (максимальная)</h2></div>' +
+      svgChart([{ name: 'Боль', color: '#ef4444', points: painPts }], { yMin: 0, yMax: 10 }) +
+    '</section>' +
+
+    '<section class="card">' +
+      '<div class="card-head">' +
+        '<h2>История записей</h2>' +
+        '<select class="inline-select" data-change="painPeriod">' +
+          PERIODS.map(d => '<option value="' + d + '"' + (days === d ? ' selected' : '') + '>' + d + ' дн.</option>').join('') +
+        '</select>' +
+      '</div>' +
+      '<div class="list">' + renderPainList(list, state.ui.painListExpanded) + '</div>' +
+    '</section>';
+  updatePainGrad();
+}
+
+/* ============================ TAB: FLUID ============================ */
+
+const FLUID_KINDS = [
+  { id:'water',  label:'Вода' },
+  { id:'tea',    label:'Чай, кофе' },
+  { id:'juice',  label:'Сок, компот' },
+  { id:'soup',   label:'Суп' },
+  { id:'milk',   label:'Молоко, кисель' },
+  { id:'med',    label:'Лекарство с жидкостью' },
+  { id:'other',  label:'Другое' }
+];
+
+function fluidKindLabel(id){
+  const k = FLUID_KINDS.find(x => x.id === id);
+  return k ? k.label : 'Другое';
+}
+
+/* сутки учёта с 07:00 до 07:00: запись до 07:00 относится к предыдущим суткам */
+function fluidDayKey(ts){
+  return todayKey(new Date(ts - 25200000));
+}
+
+function fluidDaySums(p){
+  const res = new Map();
+  p.drunk.forEach(r => {
+    const k = fluidDayKey(r.ts);
+    if (!res.has(k)) res.set(k, { drink: 0, drinkN: 0, vd: 0, voidN: 0 });
+    const d = res.get(k);
+    d.drink += Number(r.amount); d.drinkN++;
+  });
+  p.voided.forEach(r => {
+    const k = fluidDayKey(r.ts);
+    if (!res.has(k)) res.set(k, { drink: 0, drinkN: 0, vd: 0, voidN: 0 });
+    const d = res.get(k);
+    d.vd += Number(r.amount); d.voidN++;
+  });
+  return res;
+}
+
+function fluidBalancePct(drink, vo){
+  if (drink <= 0 || vo < 0) return null;
+  return Math.round(vo / drink * 100);
+}
+
+function fluidBalanceLabel(pct){
+  if (pct === null) return '';
+  if (pct < 75) return 'ниже нормы — жидкость задерживается';
+  if (pct > 80) return 'выше нормы — усиленное выведение (например, на мочегонных)';
+  return 'в норме (75–80%)';
+}
+
+function fluidBalanceCls(pct){
+  if (pct === null) return 'ok';
+  if (pct < 75 || pct > 80) return 'warn';
+  return 'ok';
+}
+
+function renderDrunkList(list, expanded){
+  if (!list.length) return '<div class="empty">Нет записей за период</div>';
+  const rows = (expanded ? list : list.slice(0, 3)).map(r =>
+    '<div class="row">' +
+      '<span class="row-icon">🥤</span>' +
+      '<div class="row-main">' +
+        '<div class="row-title"><span class="row-val">' + r.amount + ' мл</span> <span class="badge ok">' + fluidKindLabel(r.kind) + '</span></div>' +
+        '<div class="row-sub">' + fmtDateTime(r.ts) + '</div>' +
+      '</div>' +
+      '<button class="icon-btn del" data-action="delDrunk" data-id="' + r.id + '" title="Удалить" aria-label="Удалить">✕</button>' +
+    '</div>').join('');
+  if (list.length > 3){
+    return rows + '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="toggleDrunkList">' + (expanded ? 'Свернуть список' : 'Показать все за период (' + list.length + ')') + '</button></div>';
+  }
+  return rows;
+}
+
+function renderVoidedList(list, expanded){
+  if (!list.length) return '<div class="empty">Нет записей за период</div>';
+  const rows = (expanded ? list : list.slice(0, 3)).map(r => {
+    const sub = (r.via === 'pad' && r.padUsed != null && r.padClean != null)
+      ? ' · подгузник ' + r.padUsed + ' г − ' + r.padClean + ' г'
+      : '';
+    return '<div class="row">' +
+      '<span class="row-icon">🚽</span>' +
+      '<div class="row-main">' +
+        '<div class="row-title"><span class="row-val">' + r.amount + ' мл</span>' + (r.via === 'pad' ? ' <span class="badge warn">по подгузнику</span>' : '') + '</div>' +
+        '<div class="row-sub">' + fmtDateTime(r.ts) + sub + '</div>' +
+      '</div>' +
+      '<button class="icon-btn del" data-action="delVoided" data-id="' + r.id + '" title="Удалить" aria-label="Удалить">✕</button>' +
+    '</div>';
+  }).join('');
+  if (list.length > 3){
+    return rows + '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="toggleVoidList">' + (expanded ? 'Свернуть список' : 'Показать все за период (' + list.length + ')') + '</button></div>';
+  }
+  return rows;
+}
+
+function fluidModePick(el){
+  const mode = el.dataset.mode;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-action="fluidModePick"]'), b => {
+    b.classList.toggle('sel', b.dataset.mode === mode);
+  });
+  const vw = document.getElementById('voidVesselWrap');
+  const pw = document.getElementById('voidPadWrap');
+  if (vw) vw.style.display = (mode === 'vessel') ? '' : 'none';
+  if (pw) pw.style.display = (mode === 'pad') ? '' : 'none';
+}
+
+function submitDrunk(){
+  const p = currentPatient();
+  const el = document.getElementById('drunkAmt');
+  const kd = document.getElementById('drunkKind');
+  const v = parseFloat(String(el.value).replace(',', '.'));
+  if (isNaN(v) || v <= 0 || v > 20000){
+    showToast('Введите объём в мл (например, 200)', 'error');
+    return;
+  }
+  p.drunk.push({ id: uid(), ts: Date.now(), amount: Math.round(v), kind: kd ? kd.value : 'other' });
+  save();
+  renderView();
+  showToast('Запись о жидкости сохранена', 'ok');
+}
+
+function submitVoided(){
+  const p = currentPatient();
+  const modeEl = document.querySelector('[data-action="fluidModePick"].sel');
+  const mode = modeEl ? modeEl.dataset.mode : 'vessel';
+  if (mode === 'pad'){
+    const usedEl = document.getElementById('padUsed');
+    const cleanEl = document.getElementById('padClean');
+    const used = parseFloat(String(usedEl.value).replace(',', '.'));
+    const clean = parseFloat(String(cleanEl.value).replace(',', '.'));
+    if (isNaN(used) || used < 0){ showToast('Введите вес использованного подгузника в граммах', 'error'); return; }
+    if (isNaN(clean) || clean < 0){ showToast('Введите вес чистого подгузника в граммах', 'error'); return; }
+    if (used <= clean){ showToast('Вес использованного меньше веса чистого — проверьте числа', 'error'); return; }
+    const amount = Math.round(used - clean);
+    p.settings.padCleanG = Math.round(clean);
+    p.voided.push({ id: uid(), ts: Date.now(), amount: amount, via: 'pad', padUsed: Math.round(used), padClean: Math.round(clean) });
+    save();
+    renderView();
+    showToast('Запись сохранена: ' + amount + ' мл (по подгузнику)', 'ok');
+  } else {
+    const el = document.getElementById('voidAmt');
+    const v = parseFloat(String(el.value).replace(',', '.'));
+    if (isNaN(v) || v <= 0 || v > 20000){
+      showToast('Введите объём в мл (например, 150)', 'error');
+      return;
+    }
+    p.voided.push({ id: uid(), ts: Date.now(), amount: Math.round(v), via: 'vessel' });
+    save();
+    renderView();
+    showToast('Запись о выделенном сохранена', 'ok');
+  }
+}
+
+function renderFluid(host){
+  const p = currentPatient();
+  const days = state.ui.fluidPeriod || 7;
+  const from = periodStart(days);
+
+  const drinkList = p.drunk.filter(x => x.ts >= from).sort((a, b) => b.ts - a.ts);
+  const voidList = p.voided.filter(x => x.ts >= from).sort((a, b) => b.ts - a.ts);
+
+  const sums = fluidDaySums(p);
+  const tk = fluidDayKey(Date.now());
+  const todayS = sums.get(tk) || { drink: 0, drinkN: 0, vd: 0, voidN: 0 };
+  const pct = fluidBalancePct(todayS.drink, todayS.vd);
+
+  const kindOpts = FLUID_KINDS.map(k => '<option value="' + k.id + '">' + k.label + '</option>').join('');
+  const padClean = (p.settings.padCleanG != null && isFinite(p.settings.padCleanG)) ? p.settings.padCleanG : '';
+
+  const chartPtsDrunk = [];
+  const chartPtsVoid = [];
+  Array.from(sums.keys()).sort().forEach(k => {
+    const t = new Date(k + 'T12:00:00').getTime();
+    if (t < from) return;
+    const d = sums.get(k);
+    chartPtsDrunk.push({ t: t, v: d.drink });
+    chartPtsVoid.push({ t: t, v: d.vd });
+  });
+
+  let todayHtml;
+  if (todayS.drinkN || todayS.voidN){
+    todayHtml =
+      '<div class="stat-grid">' +
+        statCard('Выпито за сутки', todayS.drinkN ? todayS.drink + ' мл' : '—', 'записей: ' + todayS.drinkN) +
+        statCard('Выделено за сутки', todayS.voidN ? todayS.vd + ' мл' : '—', 'записей: ' + todayS.voidN) +
+        statCard('Диурез', pct !== null ? pct + '%' : '—', fluidBalanceLabel(pct) || 'введите выпитое') +
+      '</div>';
+  } else {
+    todayHtml = '<div class="empty">За последние сутки записей о жидкости ещё нет</div>';
+  }
+
+  host.innerHTML =
+    '<section class="card">' +
+      '<div class="card-head"><h2>Сутки с 07:00 до 07:00</h2></div>' +
+      todayHtml +
+      '<p class="muted" style="margin:10px 0 0">Сутки учёта начинаются в 07:00: утренняя порция до 07:00 относится к предыдущим суткам. Норма диуреза — 75–80% от выпитого.</p>' +
+    '</section>' +
+
+    '<section class="card">' +
+      '<div class="card-head"><h2>Выпито</h2></div>' +
+      '<div class="form-row">' +
+        '<label class="field"><span>Объём (мл)</span><input id="drunkAmt" type="number" inputmode="numeric" min="1" step="1" placeholder="200"></label>' +
+        '<label class="field"><span>Что выпил(а)</span><select id="drunkKind">' + kindOpts + '</select></label>' +
+      '</div>' +
+      '<div class="btn-row"><button class="btn primary" data-action="addDrunk">Записать</button></div>' +
+      '<p class="muted" style="margin-top:8px">Суп считается как половина объёма тарелки (200 г супа ≈ 100 мл жидкости). Лекарства, запитые водой, тоже вносятся.</p>' +
+    '</section>' +
+    '<section class="card">' +
+      '<div class="card-head"><h2>Выпито · история</h2></div>' +
+      '<div class="list">' + renderDrunkList(drinkList, state.ui.drinkListExpanded) + '</div>' +
+    '</section>' +
+
+    '<section class="card">' +
+      '<div class="card-head"><h2>Выделено</h2></div>' +
+      '<div class="pain-scale" style="margin-bottom:8px">' +
+        '<button type="button" class="pain-btn sel" data-action="fluidModePick" data-mode="vessel">В ёмкость</button>' +
+        '<button type="button" class="pain-btn" data-action="fluidModePick" data-mode="pad">По подгузнику</button>' +
+      '</div>' +
+      '<div id="voidVesselWrap">' +
+        '<div class="form-row">' +
+          '<label class="field"><span>Объём (мл)</span><input id="voidAmt" type="number" inputmode="numeric" min="1" step="1" placeholder="150"></label>' +
+        '</div>' +
+      '</div>' +
+      '<div id="voidPadWrap" style="display:none">' +
+        '<div class="form-row">' +
+          '<label class="field"><span>Вес использованного подгузника (г)</span><input id="padUsed" type="number" inputmode="decimal" min="0" step="1" placeholder="420"></label>' +
+          '<label class="field"><span>Вес чистого (г)</span><input id="padClean" type="number" inputmode="decimal" min="0" step="1" value="' + padClean + '" placeholder="40"></label>' +
+        '</div>' +
+        '<p class="muted">Разница в граммах ≈ миллилитрам мочи. Вес чистого подгузника запомнится для следующего раза.</p>' +
+      '</div>' +
+      '<div class="btn-row"><button class="btn primary" data-action="addVoided">Записать</button></div>' +
+    '</section>' +
+    '<section class="card">' +
+      '<div class="card-head"><h2>Выделено · история</h2></div>' +
+      '<div class="list">' + renderVoidedList(voidList, state.ui.voidListExpanded) + '</div>' +
+    '</section>' +
+
+    '<section class="card">' +
+      '<div class="card-head"><h2>По дням за период</h2></div>' +
+      svgChart([
+        { name: 'Выпито', color: '#2563eb', points: chartPtsDrunk },
+        { name: 'Выделено', color: '#8b5cf6', points: chartPtsVoid }
+      ], {}) +
+    '</section>';
+}
+
+/* ============================ TAB: NOTES ============================ */
+
+const NOTE_CARDS = [
+  { t: '❗ Боль: как оценить по шкале 0–10', b:
+    '<ul>' +
+      '<li>Попросите человека оценить боль цифрой: 0 — нет боли, 10 — самая сильная из возможных. Оценку даёт сам пациент, не наблюдатель.</li>' +
+      '<li>1–3 — лёгкая: не мешает обычным делам. 4–6 — умеренная: мешает делам и сну. 7–9 — сильная: ограничивает движения и речь. 10 — невыносимая.</li>' +
+      '<li>Записывайте в дневнике и обезболивающее (название, доза) — врачу важно видеть боль и снятие боли рядом.</li>' +
+      '<li>Повторите оценку через 30–60 минут после обезболивающего — так видно, подействовало ли оно.</li>' +
+      '<li>Боль 7 и выше, не снимающаяся обычными средствами, — повод связаться с врачом в тот же день.</li>' +
+    '</ul>' },
+  { t: '🙂 Если человек не может сказать о боли', b:
+    '<ul>' +
+      '<li>Смотрите на лицо: гримасы, стон или оханье, стиснутые зубы, тревожное или «потухшее» выражение.</li>' +
+      '<li>Охранительное поведение: лежит неподвижно, не переворачивается, отказывается двигаться или есть.</li>' +
+      '<li>Изменения в поведении: беспокойство, раздражительность, нарушение сна, «хуже в ночи».</li>' +
+      '<li>Боль при движении: морщится или стонет при смене положения.</li>' +
+      '<li>Такие признаки — повод сообщить врачу: боль у человека, который не может говорить, часто остаётся недолеченной. Точную оценку делают по шкале наблюдения (PAINAD) — её использует медсестра или врач.</li>' +
+    '</ul>' },
+  { t: '❤️ Давление: тревожные значения', b:
+    '<ul>' +
+      '<li>АД 180/110 и выше — свяжитесь с врачом в тот же день.</li>' +
+      '<li>При боли или давлении в груди, нарушении речи, слабости в руке или ноге, перекосе лица — немедленно скорая помощь (112 или 103).</li>' +
+      '<li>Оценивайте самочувствие, а не только цифры: сильная головная боль, тошнота, «мушки» в глазах — повод измерить и сообщить врачу.</li>' +
+      '<li>Измеряйте в одно и то же время, после 5 минут покоя; сидя или лёжа — одинаково каждый день.</li>' +
+    '</ul>' },
+  { t: '🩸 Сахар: низкий и высокий', b:
+    '<ul>' +
+      '<li>3,5 ммоль/л и ниже — гипогликемия: дайте быстрые углеводы (сладкий чай, сок, кусочек сахара), повторите измерение через 15 минут.</li>' +
+      '<li>Потеря сознания при низком сахаре — немедленно скорая помощь.</li>' +
+      '<li>15 ммоль/л и выше — обеспечьте питьё, измерьте повторно и свяжитесь с врачом.</li>' +
+    '</ul>' },
+  { t: '💧 Жидкость и отёки', b:
+    '<ul>' +
+      '<li>В норме выделяется 75–80% выпитой за сутки жидкости; остальное уходит с дыханием, потом и стулом.</li>' +
+      '<li>Считайте весь объём: вода, чай, сок, компот, суп (суп = половина объёма тарелки), лекарства, запитые водой.</li>' +
+      '<li>Выделенное удобнее мерить мерной ёмкостью: судно, «утка», мочеприёмник со шкалой.</li>' +
+      '<li>При подгузниках: взвесьте чистый подгузник и использованный; разница в граммах ≈ миллилитрам мочи.</li>' +
+      '<li>Насторожить должно: диурез ниже 75% от выпитого, меньше 500 мл за сутки, тёмная концентрированная моча, растущие отёки на голенях — сообщите врачу.</li>' +
+    '</ul>' },
+  { t: '🛏 Профилактика пролежней', b:
+    '<ul>' +
+      '<li>Меняйте положение тела каждые 2 часа; осматривайте кожу в местах костных выступов: крестец, пятки, лопатки, локти, затылок.</li>' +
+      '<li>Бельё — сухое и без складок; подушки под пятки снижают давление.</li>' +
+      '<li>Краснота, не исчезающая в течение часа после смены положения, — первый признак пролежня: покажите врачу или медсестре.</li>' +
+      '<li>Кожу держите чистой и сухой; при недержании подгузник меняйте сразу.</li>' +
+    '</ul>' },
+  { t: '🚨 Красные флаги: когда вызывать скорую', b:
+    '<ul>' +
+      '<li>Боль или давящее чувство в груди, внезапная одышка.</li>' +
+      '<li>Перекос лица, слабость в руке или ноге, нарушение речи — возможный инсульт, время решает всё: сразу 112 или 103.</li>' +
+      '<li>Потеря сознания или судороги.</li>' +
+      '<li>Температура выше 39,5, не снижающаяся жаропонижающим.</li>' +
+      '<li>Рвота кровью или чёрный дёгтеобразный стул; отсутствие мочи более 12 часов; внезапная сильная боль в животе.</li>' +
+    '</ul>' },
+  { t: '🚶 Падение: что делать', b:
+    '<ul>' +
+      '<li>Не спешите поднимать сразу: сначала осмотрите — голова, бедро, запястья, ключицы; спросите, где болит.</li>' +
+      '<li>Сильная боль (особенно в бедре) или не может встать сам — не пытайтесь поднимать, вызывайте скорую: возможен перелом.</li>' +
+      '<li>Если жалоб нет и самочувствие нормальное — поднимайте медленно, без рывков.</li>' +
+      '<li>После падения 1–2 дня наблюдайте: головная боль, сонливость, рвота — повод обратиться к врачу.</li>' +
+      '<li>Обсудите с врачом причину падения: давление, лекарства, обувь или слабость — их можно скорректировать.</li>' +
+    '</ul>' }
+];
+
+function renderNotes(host){
+  host.innerHTML =
+    '<section class="card">' +
+      '<p class="muted" style="margin:0">Памятки — справочная информация по уходу. Они не заменяют указаний лечащего врача.</p>' +
+    '</section>' +
+    NOTE_CARDS.map(c =>
+      '<details class="card note-card">' +
+        '<summary>' + c.t + '</summary>' +
+        '<div class="note-body">' + c.b + '</div>' +
+      '</details>'
+    ).join('');
+}
 /* ============================ TAB: MEDS ============================ */
 
 function renderMeds(host){
@@ -1811,6 +2307,15 @@ function computeStats(days, fromTs, toTs){
   const lowSugar = sg.filter(x => Number(x.value) <= 3.5).length;
   const highSugar = sg.filter(x => Number(x.value) >= 15).length;
 
+  const pn = p.pain.filter(x => inRange(x.ts)).map(x => Number(x.score));
+  const dk = p.drunk.filter(x => inRange(x.ts));
+  const vd = p.voided.filter(x => inRange(x.ts));
+  const avgPain = pn.length ? avg(pn) : null;
+  const maxPain = pn.length ? Math.max.apply(null, pn) : null;
+  const painSevere = pn.filter(x => x >= 7).length;
+  const drunkTotal = dk.reduce((s, x) => s + Number(x.amount), 0);
+  const voidTotal = vd.reduce((s, x) => s + Number(x.amount), 0);
+
   const temps = ev.filter(e => e.type === 'temp' && e.value != null).map(e => Number(e.value));
   const maxTemp = temps.length ? Math.max.apply(null, temps) : null;
 
@@ -1863,6 +2368,9 @@ function computeStats(days, fromTs, toTs){
     highCount: highCount, critCount: critCount,
     sugarCount: sg.length, avgSugar: avgSugar,
     lowSugar: lowSugar, highSugar: highSugar,
+    painCount: pn.length, avgPain: avgPain, maxPain: maxPain, painSevere: painSevere,
+    drinkCount: dk.length, drunkTotal: drunkTotal,
+    voidCount: vd.length, voidTotal: voidTotal,
     maxTemp: maxTemp,
     weightFirst: weightFirst, weightLast: weightLast, weightDelta: weightDelta,
     missedMeds: missed, totalDoses: totalDoses
@@ -1897,6 +2405,8 @@ function renderStats(host){
   const weightPts = [];
   byDayW.forEach((v, k) => weightPts.push({ t: new Date(k + 'T12:00:00').getTime(), v: avg(v) }));
   const weightChart = svgChart([{ name: 'Вес', color: '#22c55e', points: weightPts }], {});
+  const fluidSub = (st.voidCount ? 'выделено ' + st.voidTotal + ' мл' : 'выделенного нет') +
+    ((st.drunkTotal > 0 && st.voidCount) ? ' · диурез ' + Math.round(st.voidTotal / st.drunkTotal * 100) + '%' : '');
 
   host.innerHTML =
     '<section class="card">' +
@@ -1919,6 +2429,9 @@ function renderStats(host){
         statCard('Макс. температура', st.maxTemp !== null ? fmtNum(st.maxTemp) + ' °C' : '—', 'за период') +
         statCard('Сахар (сред.)', st.avgSugar !== null ? fmtNum(st.avgSugar) + ' ммоль/л' : '—',
           'низких: ' + st.lowSugar + ' · высоких: ' + st.highSugar) +
+        statCard('Боль (сред.)', st.avgPain !== null ? fmtNum(st.avgPain) + '/10' : '—',
+          st.maxPain !== null ? 'макс. ' + fmtNum(st.maxPain) + '/10 · сильных: ' + st.painSevere : 'нет записей') +
+        statCard('Жидкость', st.drinkCount ? st.drunkTotal + ' мл выпито' : '—', fluidSub) +
       '</div>' +
     '</section>' +
     '<section class="card">' +
@@ -1965,6 +2478,9 @@ function buildReport(days){
   const ev = p.events.filter(e => e.ts >= st.from && e.ts <= to);
   const pr = p.pressure.filter(r => r.ts >= st.from && r.ts <= to).sort((a, b) => a.ts - b.ts);
   const sg = p.sugar.filter(r => r.ts >= st.from && r.ts <= to).sort((a, b) => a.ts - b.ts);
+  const pn = p.pain.filter(x => x.ts >= st.from && x.ts <= to).sort((a, b) => a.ts - b.ts);
+  const dk = p.drunk.filter(x => x.ts >= st.from && x.ts <= to);
+  const vd = p.voided.filter(x => x.ts >= st.from && x.ts <= to);
   const wts = ev.filter(e => e.type === 'weight' && e.value != null).sort((a, b) => a.ts - b.ts);
   const tmps = ev.filter(e => e.type === 'temp' && e.value != null).sort((a, b) => a.ts - b.ts);
 
@@ -1995,6 +2511,7 @@ function buildReport(days){
     flags.push('⚠️ Гипергликемия (≥15): ' + hiSugarList.length + ' раз — ' + hiSugarList.map(r => fmtDateTime(r.ts) + ' (' + fmtNum(r.value) + ')').join('; '));
   }
   if (st.falls) flags.push('⚠️ Падений: ' + st.falls);
+  if (st.painSevere) flags.push('⚠️ Сильная боль (≥7/10): ' + st.painSevere + ' раз' + (st.maxPain !== null ? ' — максимум ' + fmtNum(st.maxPain) + '/10' : ''));
   if (st.missedMeds) flags.push('⚠️ Пропущено приёмов лекарств: ' + st.missedMeds + ' из ' + st.totalDoses);
   if (pr.length){
     flags.push('📊 Среднее АД: ' + Math.round(st.avgSys) + '/' + Math.round(st.avgDia) + ' мм рт. ст. — в цели (<' + G_S + '/' + G_D + ') ' + inGoal + ' из ' + pr.length + ' (' + Math.round(inGoal / pr.length * 100) + '%)');
@@ -2037,7 +2554,7 @@ function buildReport(days){
   }
   L.push('');
 
-  L.push('3. ГЛЮКОЗА КРОВИ');
+  sectT('ГЛЮКОЗА КРОВИ');
   if (sg.length){
     const vals = sg.map(r => Number(r.value));
     L.push('   Средний уровень: ' + fmtNum(st.avgSugar) + ' ммоль/л · диапазон ' + fmtNum(Math.min.apply(null, vals)) + ' – ' + fmtNum(Math.max.apply(null, vals)));
@@ -2045,6 +2562,41 @@ function buildReport(days){
     sg.slice().reverse().forEach(r => {
       L.push('     ' + fmtDateTime(r.ts) + '  ' + fmtNum(r.value) + ' ммоль/л  ' + sugarMark(sugarClass(Number(r.value))));
     });
+  }
+  L.push('');
+
+  if (pn.length){
+    sectT('БОЛЬ (ШКАЛА 0–10)');
+    const scores = pn.map(x => Number(x.score));
+    L.push('   Записей: ' + pn.length + ' · средняя ' + fmtNum(avg(scores)) + '/10 · максимальная ' + fmtNum(Math.max.apply(null, scores)) + '/10' + (st.painSevere ? ' · сильных (≥7): ' + st.painSevere : ''));
+    L.push('   Записи:');
+    pn.slice().reverse().forEach(r => {
+      L.push('     ' + fmtDateTime(r.ts) + '  ' + fmtNum(r.score) + '/10 (' + painLabel(Number(r.score)).toLowerCase() + ')' + (r.given ? ' · снято: ' + r.given : ''));
+    });
+  }
+  L.push('');
+
+  if (dk.length || vd.length){
+    sectT('ЖИДКОСТЬ');
+    const daySums = fluidDaySums(p);
+    const dayKeys = [];
+    for (let d = new Date(st.from - 25200000); d.getTime() <= to - 25200000; d.setDate(d.getDate() + 1)){
+      dayKeys.push(todayKey(d));
+    }
+    let totD = 0, totV = 0;
+    dayKeys.forEach(k => { const d = daySums.get(k); if (d && (d.drinkN || d.voidN)){ totD += d.drink; totV += d.vd; } });
+    const pctAll = fluidBalancePct(totD, totV);
+    L.push('   За сутки 07:00–07:00: выпито ' + totD + ' мл · выделено ' + totV + ' мл' + (pctAll !== null ? ' · диурез ' + pctAll + '% — ' + fluidBalanceLabel(pctAll) : ''));
+    if (dayKeys.length){
+      L.push('   По дням (выпито / выделено / диурез):');
+      dayKeys.forEach(k => {
+        const d = daySums.get(k);
+        if (!d || (!d.drinkN && !d.voidN)) return;
+        const pc = fluidBalancePct(d.drink, d.vd);
+        L.push('     ' + fmtDate(new Date(k + 'T12:00:00').getTime()) + ' — ' + d.drink + ' / ' + d.vd + ' мл' + (pc !== null ? ' · ' + pc + '%' : ''));
+      });
+    }
+    L.push('   Норма диуреза: 75–80% от выпитого (остальное уходит с дыханием, потом и стулом). Меньше 75% — жидкость задерживается; ниже 500 мл за сутки — сообщите врачу.');
   }
   L.push('');
 
@@ -2095,11 +2647,14 @@ function buildReport(days){
   const byDay = new Map();
   function bucket(ts){
     const k = todayKey(new Date(ts));
-    if (!byDay.has(k)) byDay.set(k, { pr: [], sg: [], ep: 0, toilet: 0, dry: 0, wet: 0, falls: 0, good: 0, bad: 0, refuse: 0, headache: 0, temp: null });
+    if (!byDay.has(k)) byDay.set(k, { pr: [], sg: [], pn: null, drink: 0, drunkN: 0, vd: 0, voidN: 0, ep: 0, toilet: 0, dry: 0, wet: 0, falls: 0, good: 0, bad: 0, refuse: 0, headache: 0, temp: null });
     return byDay.get(k);
   }
   pr.forEach(r => bucket(r.ts).pr.push(r));
   sg.forEach(r => bucket(r.ts).sg.push(r));
+  p.pain.forEach(r => { const b = bucket(r.ts); if (b.pn === null || Number(r.score) > b.pn) b.pn = Number(r.score); });
+  p.drunk.forEach(r => { const b = bucket(r.ts); b.drink += Number(r.amount); b.drunkN++; });
+  p.voided.forEach(r => { const b = bucket(r.ts); b.vd += Number(r.amount); b.voidN++; });
   ev.forEach(e => {
     const b = bucket(e.ts);
     if (e.type === 'episode') b.ep++;
@@ -2142,6 +2697,8 @@ function buildReport(days){
       if (b.refuse) parts.push('отказ от еды ' + b.refuse);
       if (b.headache) parts.push('головная боль ' + b.headache);
       if (b.temp !== null) parts.push('макс. t ' + fmtNum(b.temp) + ' °C');
+      if (b.pn !== null) parts.push('боль макс ' + fmtNum(b.pn) + '/10');
+      if (b.drunkN || b.voidN) parts.push('жидкость ' + b.drink + '/' + b.vd + ' мл');
       dayLines.push('   ' + fmtDate(new Date(it.k + 'T12:00:00').getTime()).slice(0, 5) + ' — ' + (parts.length ? parts.join(' · ') : 'без значимых записей'));
     } else if (run === null){
       run = it.k;
@@ -2213,6 +2770,9 @@ function buildReportHtml(days){
   const ev = p.events.filter(e => e.ts >= st.from && e.ts <= to);
   const pr = p.pressure.filter(r => r.ts >= st.from && r.ts <= to).sort((a, b) => a.ts - b.ts);
   const sg = p.sugar.filter(r => r.ts >= st.from && r.ts <= to).sort((a, b) => a.ts - b.ts);
+  const pn = p.pain.filter(x => x.ts >= st.from && x.ts <= to).sort((a, b) => a.ts - b.ts);
+  const dk = p.drunk.filter(x => x.ts >= st.from && x.ts <= to);
+  const vd = p.voided.filter(x => x.ts >= st.from && x.ts <= to);
   const wts = ev.filter(e => e.type === 'weight' && e.value != null).sort((a, b) => a.ts - b.ts);
   const tmps = ev.filter(e => e.type === 'temp' && e.value != null).sort((a, b) => a.ts - b.ts);
   const G_S = p.goalSys || 140;
@@ -2237,6 +2797,7 @@ function buildReportHtml(days){
   if (lowSugarList.length) flag('flag-crit', '⚠️ Гипогликемия (≤3,5): ' + lowSugarList.length + ' раз — ' + lowSugarList.map(r => fmtDateTime(r.ts) + ' (' + fmtNum(r.value) + ')').join('; '));
   if (hiSugarList.length) flag('flag-crit', '⚠️ Гипергликемия (≥15): ' + hiSugarList.length + ' раз — ' + hiSugarList.map(r => fmtDateTime(r.ts) + ' (' + fmtNum(r.value) + ')').join('; '));
   if (st.falls) flag('flag-crit', '⚠️ Падений: ' + st.falls);
+  if (st.painSevere) flag('flag-crit', '⚠️ Сильная боль (≥7/10): ' + st.painSevere + ' раз' + (st.maxPain !== null ? ' — максимум ' + fmtNum(st.maxPain) + '/10' : ''));
   if (st.missedMeds) flag('flag-warn', '⚠️ Пропущено приёмов лекарств: ' + st.missedMeds + ' из ' + st.totalDoses);
   if (pr.length){
     flag('flag-warn', '📊 Среднее АД: <b>' + Math.round(st.avgSys) + '/' + Math.round(st.avgDia) + '</b> мм рт. ст. — в цели (&lt;' + G_S + '/' + G_D + ') ' + inGoal + ' из ' + pr.length + ' (' + Math.round(inGoal / pr.length * 100) + '%)');
@@ -2291,6 +2852,39 @@ function buildReportHtml(days){
     H.push('</tbody></table>');
   }
 
+  if (pn.length){
+    sect('Боль (шкала 0–10)');
+    const scores = pn.map(x => Number(x.score));
+    H.push('<p>Записей: <b>' + pn.length + '</b> · средняя <b>' + fmtNum(avg(scores)) + '/10</b> · максимальная <b>' + fmtNum(Math.max.apply(null, scores)) + '/10</b>' + (st.painSevere ? ' · сильных (≥7): ' + st.painSevere : '') + '</p>');
+    H.push('<table class="rep-table"><thead><tr><th>Время</th><th>Оценка</th><th>Что дал(а) от боли</th></tr></thead><tbody>');
+    pn.slice().reverse().forEach(r => {
+      H.push('<tr' + rowCls(painClass(Number(r.score))) + '><td>' + fmtDateTime(r.ts) + '</td><td><b>' + fmtNum(r.score) + '/10</b> ' + painMark(Number(r.score)) + '</td><td>' + escapeHtml(r.given || '—') + '</td></tr>');
+    });
+    H.push('</tbody></table>');
+  }
+
+  if (dk.length || vd.length){
+    sect('Жидкость');
+    const daySums = fluidDaySums(p);
+    const dayKeys = [];
+    for (let d = new Date(st.from - 25200000); d.getTime() <= to - 25200000; d.setDate(d.getDate() + 1)){
+      dayKeys.push(todayKey(d));
+    }
+    let totD = 0, totV = 0;
+    dayKeys.forEach(k => { const d = daySums.get(k); if (d && (d.drinkN || d.voidN)){ totD += d.drink; totV += d.vd; } });
+    const pctAll = fluidBalancePct(totD, totV);
+    H.push('<p>За сутки 07:00–07:00: выпито <b>' + totD + ' мл</b> · выделено <b>' + totV + ' мл</b>' + (pctAll !== null ? ' · диурез <b>' + pctAll + '%</b> — ' + fluidBalanceLabel(pctAll) : '') + '</p>');
+    H.push('<table class="rep-table"><thead><tr><th>День</th><th>Выпито</th><th>Выделено</th><th>Диурез</th></tr></thead><tbody>');
+    dayKeys.forEach(k => {
+      const d = daySums.get(k);
+      if (!d || (!d.drinkN && !d.voidN)) return;
+      const pc = fluidBalancePct(d.drink, d.vd);
+      H.push('<tr' + (pc !== null && pc < 75 ? ' class="rep-warn"' : '') + '><td>' + fmtDate(new Date(k + 'T12:00:00').getTime()) + '</td><td>' + (d.drinkN ? d.drink + ' мл' : '—') + '</td><td>' + (d.voidN ? d.vd + ' мл' : '—') + '</td><td>' + (pc !== null ? pc + '%' : '—') + '</td></tr>');
+    });
+    H.push('</tbody></table>');
+    H.push('<p class="rep-empty">Норма диуреза: 75–80% от выпитого. Меньше 75% — жидкость задерживается; ниже 500 мл за сутки — сообщите врачу.</p>');
+  }
+
   if (wts.length || tmps.length){
     sect('Вес и температура');
     if (wts.length){
@@ -2330,11 +2924,14 @@ function buildReportHtml(days){
   const byDay = new Map();
   function bucket(ts){
     const k = todayKey(new Date(ts));
-    if (!byDay.has(k)) byDay.set(k, { pr: [], sg: [], ep: 0, toilet: 0, dry: 0, wet: 0, falls: 0, good: 0, bad: 0, refuse: 0, headache: 0, temp: null });
+    if (!byDay.has(k)) byDay.set(k, { pr: [], sg: [], pn: null, drink: 0, drunkN: 0, vd: 0, voidN: 0, ep: 0, toilet: 0, dry: 0, wet: 0, falls: 0, good: 0, bad: 0, refuse: 0, headache: 0, temp: null });
     return byDay.get(k);
   }
   pr.forEach(r => bucket(r.ts).pr.push(r));
   sg.forEach(r => bucket(r.ts).sg.push(r));
+  p.pain.forEach(r => { const b = bucket(r.ts); if (b.pn === null || Number(r.score) > b.pn) b.pn = Number(r.score); });
+  p.drunk.forEach(r => { const b = bucket(r.ts); b.drink += Number(r.amount); b.drunkN++; });
+  p.voided.forEach(r => { const b = bucket(r.ts); b.vd += Number(r.amount); b.voidN++; });
   ev.forEach(e => {
     const b = bucket(e.ts);
     if (e.type === 'episode') b.ep++;
@@ -2377,6 +2974,8 @@ function buildReportHtml(days){
       if (b.refuse) parts.push('отказ от еды ' + b.refuse);
       if (b.headache) parts.push('головная боль ' + b.headache);
       if (b.temp !== null) parts.push('макс. t ' + fmtNum(b.temp) + ' °C');
+      if (b.pn !== null) parts.push('боль макс ' + fmtNum(b.pn) + '/10');
+      if (b.drunkN || b.voidN) parts.push('жидкость ' + b.drink + '/' + b.vd + ' мл');
       dayHtml.push('<li><b>' + fmtDate(new Date(it.k + 'T12:00:00').getTime()).slice(0, 5) + '</b> — ' + (parts.length ? parts.join(' · ') : 'без значимых записей') + '</li>');
     } else if (run === null){
       run = it.k;
@@ -2763,6 +3362,15 @@ function buildCsv(patientIds){
     p.sugar.forEach(e => {
       recs.push({ ts: e.ts, cat: 'Сахар', name: 'Глюкоза', val: String(e.value), extra: '' });
     });
+    p.pain.forEach(e => {
+      recs.push({ ts: e.ts, cat: 'Боль', name: 'Оценка боли', val: String(e.score), extra: e.given || '' });
+    });
+    p.drunk.forEach(e => {
+      recs.push({ ts: e.ts, cat: 'Жидкость · выпито', name: 'Выпито', val: String(e.amount), extra: fluidKindLabel(e.kind) });
+    });
+    p.voided.forEach(e => {
+      recs.push({ ts: e.ts, cat: 'Жидкость · выделено', name: 'Выделено', val: String(e.amount), extra: e.via === 'pad' ? 'по подгузнику' : '' });
+    });
     recs.sort((a, b) => a.ts - b.ts);
     recs.forEach(r => {
       const d = new Date(r.ts);
@@ -2789,7 +3397,7 @@ async function importCsvText(text){
   if (!mode) return;
 
   if (mode === 'replace'){
-    Object.values(state.patients).forEach(p => { p.events = []; p.pressure = []; p.sugar = []; });
+    Object.values(state.patients).forEach(p => { p.events = []; p.pressure = []; p.sugar = []; p.pain = []; p.drunk = []; p.voided = []; });
   }
 
   let added = 0;
@@ -2836,6 +3444,22 @@ async function importCsvText(text){
       if (isNaN(v)) continue;
       p.sugar.push({ id: uid(), ts: ts, value: v });
       added++;
+    } else if (cat === 'Боль'){
+      const v = parseFloat(val.replace(',', '.'));
+      if (isNaN(v) || v < 0 || v > 10) continue;
+      p.pain.push({ id: uid(), ts: ts, score: v, given: extra || '' });
+      added++;
+    } else if (cat === 'Жидкость · выпито'){
+      const v = parseFloat(val.replace(',', '.'));
+      if (isNaN(v) || v <= 0) continue;
+      const kindMatch = FLUID_KINDS.find(k => k.label === extra);
+      p.drunk.push({ id: uid(), ts: ts, amount: Math.round(v), kind: kindMatch ? kindMatch.id : 'other' });
+      added++;
+    } else if (cat === 'Жидкость · выделено'){
+      const v = parseFloat(val.replace(',', '.'));
+      if (isNaN(v) || v <= 0) continue;
+      p.voided.push({ id: uid(), ts: ts, amount: Math.round(v), via: extra === 'по подгузнику' ? 'pad' : 'vessel' });
+      added++;
     }
   }
 
@@ -2871,6 +3495,27 @@ function mergeInto(dst, src){
     dst.sugar.push(Object.assign({}, e, { id: uid() }));
     added++;
   });
+  src.pain.forEach(e => {
+    const dup = dst.pain.some(x => x.ts === e.ts && Number(x.score) === Number(e.score));
+    if (dup){ skipped++; return; }
+    dst.pain.push(Object.assign({}, e, { id: uid() }));
+    added++;
+  });
+  src.drunk.forEach(e => {
+    const dup = dst.drunk.some(x => x.ts === e.ts && Number(x.amount) === Number(e.amount) && x.kind === e.kind);
+    if (dup){ skipped++; return; }
+    dst.drunk.push(Object.assign({}, e, { id: uid() }));
+    added++;
+  });
+  src.voided.forEach(e => {
+    const dup = dst.voided.some(x => x.ts === e.ts && Number(x.amount) === Number(e.amount) && x.via === e.via);
+    if (dup){ skipped++; return; }
+    dst.voided.push(Object.assign({}, e, { id: uid() }));
+    added++;
+  });
+  if (src.settings && typeof src.settings.padCleanG === 'number' && dst.settings.padCleanG == null){
+    dst.settings.padCleanG = src.settings.padCleanG;
+  }
   src.meds.forEach(m => {
     const dup = dst.meds.some(x => x.id === m.id ||
       (String(x.name).trim().toLowerCase() === String(m.name).trim().toLowerCase() && (x.dose || '') === (m.dose || '')));
@@ -3034,11 +3679,17 @@ function openHelp(){
       'Введите верхнее, нижнее и пульс — после трёх цифр курсор сам перескакивает на следующее поле. При давлении ≥180/110 появится экстренное предупреждение. История окрашивается по уровню, ниже — графики.\n\n' +
       '🩸 САХАР\n' +
       'Вводите глюкозу в ммоль/л. При значениях ≤3.5 или ≥15 появляется предупреждение.\n\n' +
+      '❗ БОЛЬ\n' +
+      'Вкладка «Боль»: оцените боль по шкале 0–10 (0 — нет боли, 10 — самая сильная). Оценку даёт сам пациент, если он может говорить. Рядом укажите, что дали от боли — врач увидит боль и снятие боли вместе. В статистике и отчёте появится средняя и максимальная боль за период; боль ≥7 попадает в сводку отчёта. Если человек не может сказать о боли — смотрите вкладку «Памятки».\n\n' +
+      '💧 ЖИДКОСТЬ\n' +
+      'Вкладка «Жидкость»: записывайте выпитое (вода, чай, суп — считается как половина объёма тарелки, лекарства с жидкостью и т.д.) и выделенное. Выделенное можно ввести в мл (судно, утка, мочеприёмник со шкалой) или по весу подгузника: вес чистого подгузника вводится один раз — приложение запомнит его, дальше вводите только вес использованного, разница считается сама (1 г ≈ 1 мл). Сводка за сутки показывает диурез — процент выделенного от выпитого (норма 75–80%). Сутки считаются с 07:00 до 07:00: первая утренняя порция относится к предыдущим суткам.\n\n' +
+      '📖 ПАМЯТКИ\n' +
+      'Короткие справочные карточки по уходу: боль и признаки боли у немого пациента, тревожные значения давления и сахара, жидкость и отёки, профилактика пролежней, падения и «красные флаги» — когда вызывать скорую. Это справка, а не инструкция по лечению.\n\n' +
       '💊 ЛЕКАРСТВА\n' +
       'Отмечайте приём кнопкой «Принято»; снять отметку — «Снять отметку». Препараты «По необходимости» можно принимать несколько раз за день: каждое нажатие «Принять» добавляет отметку, «Снять» убирает последнюю. Если отметили не вовремя или забыли отметить сразу — тап по маленькому ✏️ рядом со строкой «Принято» позволяет вписать реальное время с цифровой клавиатуры — можно без двоеточия (0815 превратится в 08:15); только для сегодняшних отметок, у «По необходимости» правится последняя отметка. Кнопка «Редактировать» открывает «План приёма лекарств»: здесь отмечать приёмы не нужно, вместо этого «Изменить» и красная «Отменить препарат», а у отменённых — «Возобновить»; отметки «Принято» в этом режиме скрыты. Время приёма можно выбрать несколько (например, утро и вечер). Кнопки удаления нет: при ошибке исправьте название через «Изменить». Отмена препарата убирает его из расписания (история приёмов сохранится), а «Возобновить» вернёт его; изменения попадают в отчёт. Названия лекарств — общий список для всех пациентов: выбирайте препарат из списка; новое название впишите через «Другое (вписать)…» — оно попадёт в список. Управление списком — вкладка «Данные»: тап по названию — удаление с подтверждением, кнопка «➕ Добавить» пополняет список. Один и тот же препарат нельзя назначить дважды: если он уже есть у пациента (в том числе среди отменённых), приложение подскажет его изменить или возобновить. Кнопка «Удалить препарат» в окне «Изменить» убирает его совсем — вместе с отметками приёма (6 секунд на отмену); пользуйтесь ею для ошибочно добавленных записей.\n\n' +
       '⏰ НАПОМИНАНИЯ\nВкладка «Данные», карточка «Напоминания о приёме»: настройте часы и скачайте файл (.ics), откройте его в календаре телефона — он будет напоминать «Пора принимать лекарства» каждый день, даже без интернета. Названия препаратов в напоминания не попадают, «По необходимости» не включается. При смене плана приёма удалите в календаре старые серии (все события называются одинаково — ищутся поиском) и создайте файл заново.\n\n' +
       '📊 СТАТИСТИКА и 📄 ОТЧЁТ\n' +
-      'В «Статистике» — график динамики веса за выбранный период.\n' +
+      'В «Статистике» — график динамики веса за выбранный период. График боли — во вкладке «Боль», жидкости — во вкладке «Жидкость».\n' +
       'Автоматический расчёт за 3–90 дней; отчёт можно построить и за свой период — пункт «Свой период…» в списке периодов и две даты. Отчёт можно скопировать или распечатать (сохранить в PDF).\n\n' +
       '💾 ДАННЫЕ\n' +
       'Целевые значения АД, заметка о пациенте, экспорт в CSV/JSON, импорт, напоминания в календаре (.ics), восстановление снимков, полная очистка.\n\n' +
@@ -3062,7 +3713,7 @@ function openHelp(){
   updateInstallUI();
 }
 
-const APP_VERSION = 'v41 · 07.12.2026';
+const APP_VERSION = 'v42 · 12.12.2026';
 
 const FEEDBACK_EMAIL = 'grinover@yandex.ru';
 function feedbackUrl(){
@@ -3155,6 +3806,10 @@ document.addEventListener('input', (e) => {
     save();
     return;
   }
+  if (e.target && e.target.id === 'painScore'){
+    updatePainGrad();
+    return;
+  }
   const id = e.target && e.target.id;
   if (id === 'goalSys' || id === 'goalDia'){
     let v = parseInt(e.target.value, 10);
@@ -3188,6 +3843,8 @@ document.addEventListener('change', (e) => {
   }
   else if (key === 'pressurePeriod'){ state.ui.pressurePeriod = val; }
   else if (key === 'sugarPeriod'){ state.ui.sugarPeriod = val; }
+  else if (key === 'painPeriod'){ state.ui.painPeriod = val; }
+  else if (key === 'fluidPeriod'){ state.ui.fluidPeriod = val; }
   else return;
   save();
   render();
@@ -3301,6 +3958,89 @@ case 'configEventButtons':
       });
       break;
     }
+
+    case 'addPain':
+      submitPain();
+      break;
+
+    case 'painPick':
+      painPick(el);
+      break;
+
+    case 'delPain': {
+      const p = currentPatient();
+      const idx = p.pain.findIndex(x => x.id === el.dataset.id);
+      if (idx === -1) break;
+      const item = p.pain.splice(idx, 1)[0];
+      save();
+      renderView();
+      undoableToast('Запись о боли удалена', () => {
+        p.pain.splice(Math.min(idx, p.pain.length), 0, item);
+        save();
+        renderView();
+      });
+      break;
+    }
+
+    case 'togglePainList':
+      state.ui.painListExpanded = !state.ui.painListExpanded;
+      save();
+      renderView();
+      break;
+
+    case 'addDrunk':
+      submitDrunk();
+      break;
+
+    case 'delDrunk': {
+      const p = currentPatient();
+      const idx = p.drunk.findIndex(x => x.id === el.dataset.id);
+      if (idx === -1) break;
+      const item = p.drunk.splice(idx, 1)[0];
+      save();
+      renderView();
+      undoableToast('Запись о жидкости удалена', () => {
+        p.drunk.splice(Math.min(idx, p.drunk.length), 0, item);
+        save();
+        renderView();
+      });
+      break;
+    }
+
+    case 'toggleDrunkList':
+      state.ui.drinkListExpanded = !state.ui.drinkListExpanded;
+      save();
+      renderView();
+      break;
+
+    case 'addVoided':
+      submitVoided();
+      break;
+
+    case 'delVoided': {
+      const p = currentPatient();
+      const idx = p.voided.findIndex(x => x.id === el.dataset.id);
+      if (idx === -1) break;
+      const item = p.voided.splice(idx, 1)[0];
+      save();
+      renderView();
+      undoableToast('Запись о выделенном удалена', () => {
+        p.voided.splice(Math.min(idx, p.voided.length), 0, item);
+        save();
+        renderView();
+      });
+      break;
+    }
+
+    case 'toggleVoidList':
+      state.ui.voidListExpanded = !state.ui.voidListExpanded;
+      save();
+      renderView();
+      break;
+
+    case 'fluidModePick':
+      fluidModePick(el);
+      break;
 
     case 'addMed':
       openMedModal(null);
